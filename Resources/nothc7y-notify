@@ -1,0 +1,28 @@
+#!/usr/bin/perl
+# Shows a notice in the nothc7y notch.
+#   nothc7y-notify "Build ok" ["Title"]
+#   nothc7y-notify --claude        Claude Code hook (UserPromptSubmit, Stop, Notification): event JSON on stdin
+use strict;
+use warnings;
+use JSON::PP;
+
+sub enc { my $s = shift // ''; utf8::encode($s); $s =~ s/([^A-Za-z0-9._~-])/sprintf('%%%02X', ord $1)/ge; $s }
+
+my %q;
+if (@ARGV && $ARGV[0] eq '--claude') {
+    local $/;
+    my $in = <STDIN> // '{}';
+    my $j = eval { JSON::PP->new->utf8->decode($in) } || {};
+    my $project = $j->{cwd} // '';
+    $project =~ s{.*/}{};
+    %q = (source => 'claude', event => $j->{hook_event_name} // '', type => $j->{notification_type} // '',
+          project => $project, text => $j->{message} // '', session => $j->{session_id} // '',
+          transcript => $j->{transcript_path} // '');
+} else {
+    my ($text, $title) = map { my $s = $_ // ''; utf8::decode($s); $s } @ARGV[0, 1];
+    %q = (text => $text // '', title => $title // '');
+}
+my $url = 'nothc7y://notify?' . join('&', map { "$_=" . enc($q{$_}) } grep { length $q{$_} } sort keys %q);
+# Never fail the caller (a failing Claude Code hook would show an error): a missing app just means no notice.
+system('/usr/bin/open', '-g', $url);
+exit 0;
