@@ -129,8 +129,8 @@ final class NotchWindowController {
 
     /// The black shape in screen coordinates (it hangs from the top of the panel, around the notch).
     private var shapeRect: NSRect {
-        let f = panel.frame, r = hub.shapeFrame
-        guard r != .zero else { let n = hub.notchSize; return NSRect(x: f.midX - n.width / 2, y: f.maxY - n.height, width: n.width, height: n.height) }
+        let f = panel.frame, r = hub.bubbleFrames.values.reduce(hub.shapeFrame) { $0.union($1) }
+        guard hub.shapeFrame != .zero else { let n = hub.notchSize; return NSRect(x: f.midX - n.width / 2, y: f.maxY - n.height, width: n.width, height: n.height) }
         return NSRect(x: f.minX + r.minX, y: f.maxY - r.maxY, width: r.width, height: r.height)
     }
 

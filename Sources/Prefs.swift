@@ -64,6 +64,8 @@ nonisolated enum Pref {
     static let shelfItems = "shelfItems"
     static let hotKey = "hotKey"
     static let idleUsage = "idleUsage"
+    /// How many things the closed notch shows at once (1–3): the first in the notch, then a bubble right, then left.
+    static let maxActivities = "maxActivities"
     static let idleCharging = "idleCharging"
     static let liveOutputChange = "liveOutputChange"
     static let usageAlertLow = "usageAlertLow"
@@ -124,6 +126,7 @@ nonisolated enum Pref {
         notchHeightAdjust: 1.0,
         hotKey: "ctrlOptCmdN",
         idleUsage: false,
+        maxActivities: 3,
         idleCharging: false,
         liveOutputChange: true,
         usageAlertLow: 0.8,

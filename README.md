@@ -26,6 +26,7 @@ App personale, non sandbox e basata su API private di macOS: non è pensata per 
 - **Mac sempre sveglio**: tazzina nella notch quando è attivo.
 - **Calendario**: avviso 5 minuti prima del prossimo evento.
 - **CPU o temperatura alte**.
+- **Più cose insieme**: se c'è più di un'attività la notch si divide, come la Dynamic Island: la prima resta nella notch, la seconda esce in una bolla a destra, la terza a sinistra. Quante mostrarne (da 1 a 3) si sceglie in Impostazioni › Attività.
 - Avvisi solo in orizzontale, animazioni stile Dynamic Island, notch trasparente da ferma (niente rettangolo nero nelle registrazioni), copertina nascosta con app a tutto schermo.
 
 ### Pannello aperto
@@ -118,6 +119,6 @@ Tools/        make-icon.swift
 
 ## Debug
 
-Argomenti di lancio per vedere uno stato senza usare il mouse: `open nothc7y.app --args -NCDebugState <stato>`, con `expanded`, `hud`, `charging`, `track`, `alert`, `lowbattery`, `settings`, `shelf`, `airpods`, `notice`, `download`, `awake` e altri (vedi `Hub.debug`).
+Argomenti di lancio per vedere uno stato senza usare il mouse: `open nothc7y.app --args -NCDebugState <stato>`, con `expanded`, `hud`, `charging`, `track`, `alert`, `lowbattery`, `settings`, `shelf`, `airpods`, `notice`, `download`, `awake`, `split` (tre attività insieme) e altri (vedi `Hub.debug`).
 
 Autotest con log: `-NCDebugState hovertest|keytest|hotkeytest -NCDebugLog <file>`. `hovertest` e `keytest` muovono il puntatore e premono tasti veri: non lanciarli mentre usi il Mac.

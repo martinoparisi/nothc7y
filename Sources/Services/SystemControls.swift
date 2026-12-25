@@ -3,7 +3,7 @@ import AudioToolbox
 import CoreAudio
 import Observation
 
-enum HUDKind: Equatable {
+enum HUDKind: Hashable {
     case volume, brightness, keyboard
 }
 

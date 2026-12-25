@@ -41,12 +41,15 @@ struct NotchRootView: View {
     @AppStorage(Pref.idleUsage) private var idleUsage = false
     @AppStorage(Pref.idleCharging) private var idleCharging = false
     @AppStorage(Pref.usageShowRemaining) private var showRemaining = false
+    @AppStorage(Pref.maxActivities) private var maxActivities = 3
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The mode currently on screen, to tell growing from shrinking when the next one arrives.
     @State private var shownMode: NotchMode = .idle
 
     var body: some View {
-        let mode = hub.mode(liveNowPlaying: liveNowPlaying, idleUsage: idleUsage, idleCharging: idleCharging)
+        let all = hub.activities(liveNowPlaying: liveNowPlaying, idleUsage: idleUsage, idleCharging: idleCharging)
+        let mode = all.first ?? .idle
+        let extra = Array(all.dropFirst().prefix(min(max(maxActivities, 1), 3) - 1))
         let notch = hub.notchSize
         let ear: CGFloat = mode == .expanded ? 12 : 6
         let bottom: CGFloat = switch mode {
@@ -69,6 +72,10 @@ struct NotchRootView: View {
                 .animation(mode == .idle ? .linear(duration: 0.12).delay(0.38) : .linear(duration: 0.03), value: mode == .idle))
             .clipShape(NotchShape(topRadius: ear, bottomRadius: bottom))
             .shadow(color: .black.opacity(mode == .expanded ? 0.55 : 0), radius: 18, y: 8)
+            // Second and third activity: bubbles that split off the shape, right then left. Drawn behind it,
+            // so they emerge from under its edge.
+            .background(alignment: .topTrailing) { bubble(extra.count > 0 ? extra[0] : nil, position: 1, notch: notch, accent: accent) }
+            .background(alignment: .topLeading) { bubble(extra.count > 1 ? extra[1] : nil, position: 2, notch: notch, accent: accent) }
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { hub.shapeFrame = $0 })
             .environment(\.colorScheme, .dark)
         // Lopsided wings stay put around the camera: the canvas is centred on the notch.
@@ -86,6 +93,27 @@ struct NotchRootView: View {
         // Closing: an overshoot would dip inside the real notch and show its outline.
         if new == .idle || old == .expanded { return .spring(duration: 0.38, bounce: 0) }
         return .spring(duration: 0.45, bounce: 0.3) // wing to wing: never narrower than the notch
+    }
+
+    /// One split-off bubble, `position` 1 on the right, 2 on the left. The container always exists, so its
+    /// animation drives the bubble's arrival and departure (a squeeze out of the shape with a Dynamic Island spring).
+    private func bubble(_ mode: NotchMode?, position: Int, notch: CGSize, accent: Color) -> some View {
+        let right = position == 1, gap: CGFloat = 2
+        return ZStack {
+            if let mode {
+                // Same bubble while it stays occupied: it resizes and only the content swaps.
+                Bubble(notch: notch) {
+                    MiniActivity(mode: mode, hub: hub, notch: notch, accent: accent)
+                        .id(mode)
+                        .transition(reduceMotion ? .opacity : .island(scale: 0.6))
+                }
+                .transition(reduceMotion ? .opacity : .offset(x: right ? -28 : 28)
+                        .combined(with: .scale(scale: 0.3, anchor: right ? .leading : .trailing)))
+            }
+        }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { hub.bubbleFrames[position] = $0.width > 0 ? $0 : nil }
+        .alignmentGuide(right ? .trailing : .leading) { right ? $0[.leading] - gap : $0[.trailing] + gap }
+        .animation(reduceMotion ? .easeInOut(duration: 0.18) : .spring(duration: 0.5, bounce: 0.32), value: mode)
     }
 
     /// nil: the wings size themselves around their content (see `Wings`).
@@ -153,6 +181,85 @@ struct NotchRootView: View {
             ExpandedView(hub: hub, notch: notch, accent: accent)
                 .transition(reduceMotion ? .opacity : .island(scale: 0.9, anchor: .top))
         }
+    }
+}
+
+/// A small notch-shaped bubble beside the main one; its content blurs in once the bubble is out.
+private struct Bubble<Content: View>: View {
+    let notch: CGSize
+    @ViewBuilder let content: Content
+    @State private var shown = false
+
+    var body: some View {
+        ZStack { content }
+            .blur(radius: shown ? 0 : 6)
+            .opacity(shown ? 1 : 0)
+            .padding(.horizontal, 8)
+            .frame(minWidth: notch.height - 14, maxHeight: .infinity)
+            .padding(.horizontal, 6) // the ears
+            .frame(height: notch.height)
+            .background(Color.black)
+            .clipShape(NotchShape(topRadius: 6, bottomRadius: 12))
+            .foregroundStyle(.white)
+            .accessibilityElement(children: .combine)
+            .onAppear { withAnimation(.smooth(duration: 0.3).delay(0.12)) { shown = true } }
+    }
+}
+
+/// The smallest form of each activity, for a bubble: one symbol, at most a number.
+private struct MiniActivity: View {
+    let mode: NotchMode
+    let hub: Hub
+    let notch: CGSize
+    let accent: Color
+
+    var body: some View {
+        let number = Font.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit()
+        let percent = "\(Int((hub.battery.level * 100).rounded()))%"
+        switch mode {
+        case .playing, .track:
+            ArtworkView(image: hub.media.artwork, size: notch.height - 14, radius: 5)
+                .opacity(hub.media.isPlaying ? 1 : 0.5)
+                .accessibilityLabel("In riproduzione: \(hub.media.track?.title ?? "")")
+        case .working:
+            ClaudeSpinner().accessibilityLabel("Claude sta lavorando")
+        case .charging where hub.lowBatteryFlash && !hub.chargingFlash:
+            HStack(spacing: 3) { Image(systemName: "exclamationmark.triangle.fill"); Text(percent).font(number) }
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(Color(red: 1, green: 0.27, blue: 0.23))
+        case .charging, .chargeTime:
+            HStack(spacing: 3) { Image(systemName: "bolt.fill"); Text(percent).font(number) }
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.green)
+        case .usage:
+            if let peak = hub.peakUsage { dot(peak.provider, peak.window, number) }
+        case .alert:
+            if let alert = hub.alert { dot(alert.provider, alert.window, number) }
+        case .awake:
+            Image(systemName: "cup.and.saucer.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(accent)
+                .accessibilityLabel("Mac sempre sveglio")
+        case .output:
+            Image(systemName: hub.controls.outputSymbol ?? "hifispeaker.fill").font(.system(size: 13, weight: .medium))
+        case .notice:
+            if let notice = hub.notice {
+                Image(systemName: notice.symbol).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(notice.claude ? Provider.claude.color : .white)
+                    .accessibilityLabel(notice.text)
+            }
+        case .hud(let kind):
+            let (value, icon, _) = HUDView.describe(kind, hub.controls)
+            HStack(spacing: 4) { Image(systemName: icon).font(.system(size: 11, weight: .semibold)); Text("\(Int((value * 100).rounded()))").font(number) }
+        case .idle, .expanded:
+            EmptyView()
+        }
+    }
+
+    private func dot(_ provider: Provider, _ window: UsageWindow, _ number: Font) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(provider.color).frame(width: 6, height: 6)
+            Text("\(Int((window.used * 100).rounded()))%").font(number).foregroundStyle(Provider.usageColor(window.used))
+        }
+        .accessibilityLabel("\(provider.name) \(window.label): \(Int((window.used * 100).rounded())) percento")
     }
 }
 
@@ -392,7 +499,7 @@ private struct AlertWings: View {
 private struct WorkingWings: View {
     let runs: [Hub.ClaudeRun]
     let notch: CGSize
-    private static let frames = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
+    fileprivate static let frames = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
 
     var body: some View {
         let since = runs.map(\.since).min() ?? .now
@@ -418,6 +525,18 @@ private struct WorkingWings: View {
         .frame(height: notch.height)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Claude sta lavorando: \(label)")
+    }
+}
+
+/// The Claude Code CLI's spinner glyph, alone.
+private struct ClaudeSpinner: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.12)) { context in
+            Text(WorkingWings.frames[Int(context.date.timeIntervalSinceReferenceDate / 0.12) % WorkingWings.frames.count])
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Provider.claude.color)
+                .frame(width: 12)
+        }
     }
 }
 

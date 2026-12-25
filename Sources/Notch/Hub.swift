@@ -3,7 +3,7 @@ import IOKit.pwr_mgt
 import Observation
 
 /// What the notch is showing. Ordered by priority: expanded > hud > charging > playing > idle.
-enum NotchMode: Equatable {
+enum NotchMode: Hashable {
     case idle, awake, usage, chargeTime, playing, working, track, charging, output, alert, notice, hud(HUDKind), expanded
 }
 
@@ -103,6 +103,8 @@ final class Hub {
     /// Laid-out size of the black shape, reported by the view; the window controller hit-tests against it.
     /// The black shape in the panel (top-left origin): asymmetric wings put it off centre.
     @ObservationIgnored var shapeFrame: CGRect = .zero
+    /// The split-off bubbles beside it (same space), by position (1 right, 2 left), for the same hit-testing.
+    @ObservationIgnored var bubbleFrames: [Int: CGRect] = [:]
 
     @ObservationIgnored private var hudHide: DispatchWorkItem?
     @ObservationIgnored private var chargeHide: DispatchWorkItem?
@@ -337,6 +339,10 @@ final class Hub {
         switch state {
         case "awake": setKeepAwake(true); setExpanded(true)
         case "awakeidle": setKeepAwake(true)
+        case "split": // Claude at work, keep-awake (and the music, if playing), then a HUD on top pushes them aside
+            claudeRuns["a"] = ClaudeRun(project: "nothc7y", since: .now.addingTimeInterval(-95), transcript: "")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.setKeepAwake(true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { self.showHUD(.volume) }
         case "working":
             claudeRuns["a"] = ClaudeRun(project: "nothc7y", since: .now.addingTimeInterval(-260), transcript: "")
             claudeRuns["b"] = ClaudeRun(project: "MART", since: .now.addingTimeInterval(-30), transcript: "")
@@ -452,7 +458,6 @@ final class Hub {
         }
     }
 
-    /// Single place that resolves priorities, used by the view and by hover hit-testing.
     /// The most used window among the enabled providers, for the optional idle indicator.
     var peakUsage: (provider: Provider, window: UsageWindow)? {
         guard Pref.bool(Pref.showUsage) else { return nil }
@@ -463,20 +468,24 @@ final class Hub {
         }.max { $0.window.used < $1.window.used }
     }
 
-    func mode(liveNowPlaying: Bool, idleUsage: Bool = false, idleCharging: Bool = false) -> NotchMode {
-        if expanded { return .expanded }
-        if let hud { return .hud(hud) }
-        if alert != nil { return .alert }
-        if notice != nil { return .notice }
-        if outputFlash { return .output }
-        if chargingFlash || lowBatteryFlash { return .charging }
-        if trackToast && media.track != nil && !(fullscreenApp && Pref.bool(Pref.hideLiveInFullscreen)) { return .track }
-        if !claudeRuns.isEmpty && !(fullscreenApp && Pref.bool(Pref.hideLiveInFullscreen)) { return .working }
-        if liveNowPlaying && media.recentlyActive && !(fullscreenApp && Pref.bool(Pref.hideLiveInFullscreen)) { return .playing }
+    /// Everything that wants the closed notch right now, most important first (empty: idle). The view puts the first
+    /// in the notch and, as Settings allow, the next two in bubbles beside it. Repeats of the same thing are left out.
+    func activities(liveNowPlaying: Bool, idleUsage: Bool = false, idleCharging: Bool = false) -> [NotchMode] {
+        if expanded { return [.expanded] }
         let ambient = !(fullscreenApp && Pref.bool(Pref.hideLiveInFullscreen))
-        if idleCharging && battery.charging && battery.minutesToFull != nil && ambient { return .chargeTime }
-        if idleUsage && peakUsage != nil && ambient { return .usage }
-        if keepAwake && ambient { return .awake }
-        return .idle
+        let toast = trackToast && media.track != nil && ambient
+        var list: [NotchMode] = []
+        if let hud { list.append(.hud(hud)) }
+        if alert != nil { list.append(.alert) }
+        if notice != nil { list.append(.notice) }
+        if outputFlash { list.append(.output) }
+        if chargingFlash || lowBatteryFlash { list.append(.charging) }
+        if toast { list.append(.track) }
+        if !claudeRuns.isEmpty && ambient { list.append(.working) }
+        if liveNowPlaying && media.recentlyActive && ambient && !toast { list.append(.playing) }
+        if idleCharging && battery.charging && battery.minutesToFull != nil && ambient && !chargingFlash { list.append(.chargeTime) }
+        if idleUsage && peakUsage != nil && ambient && alert == nil { list.append(.usage) }
+        if keepAwake && ambient { list.append(.awake) }
+        return list
     }
 }

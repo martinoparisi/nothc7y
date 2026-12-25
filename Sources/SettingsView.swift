@@ -231,6 +231,7 @@ private struct ActivitiesTab: View {
     @AppStorage(Pref.liveTrackChange) private var liveTrackChange = true
     @AppStorage(Pref.idleUsage) private var idleUsage = false
     @AppStorage(Pref.idleCharging) private var idleCharging = false
+    @AppStorage(Pref.maxActivities) private var maxActivities = 3
     @AppStorage(Pref.liveOutputChange) private var liveOutputChange = true
     @AppStorage(Pref.usageAlerts) private var usageAlerts = true
     @AppStorage(Pref.usageAlertLow) private var alertLow = 0.8
@@ -251,6 +252,11 @@ private struct ActivitiesTab: View {
     var body: some View {
         Form {
             Section("Notch chiusa") {
+                Picker("Cose mostrate insieme", selection: $maxActivities) {
+                    ForEach(1...3, id: \.self) { Text("\($0)").tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .help("Se c'è più di una cosa da mostrare, la notch si divide: la prima resta nella notch, la seconda va in una bolla a destra, la terza a sinistra.")
                 Toggle("Copertina e onde mentre suona qualcosa", isOn: $liveNowPlaying)
                 Toggle("Titolo del brano quando cambia", isOn: $liveTrackChange)
                 Toggle("Limite AI più alto ai lati della notch, quando non suona niente", isOn: $idleUsage)
