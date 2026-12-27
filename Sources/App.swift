@@ -38,6 +38,7 @@ private struct UsageMenuItems: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notch: NotchWindowController?
     private var refreshMinutes = 0.0
+    private var settings: NSDictionary?
     private let hotKey = HotKey()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -57,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.notch?.pointerBench(log: log) }
             } else if state == "hoverload", let log = UserDefaults.standard.string(forKey: "NCDebugLog") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.notch?.hoverLoadTest(log: log) }
+            } else if state == "openbench", let log = UserDefaults.standard.string(forKey: "NCDebugLog") {
+                self.notch?.openBench(log: log)
             } else if state == "hotkeytest", let log = UserDefaults.standard.string(forKey: "NCDebugLog") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.notch?.hotKeySelfTest(log: log) }
             } else if state == "keytest", let log = UserDefaults.standard.string(forKey: "NCDebugLog") {
@@ -88,7 +91,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Posted for every write, usage numbers and history included: only actual settings are worth a new layout.
     private func preferencesChanged() {
+        let now = NSDictionary(dictionary: Pref.defaults.keys.reduce(into: [:]) { $0[$1] = UserDefaults.standard.object(forKey: $1) })
+        guard now != settings else { return }
+        settings = now
         notch?.layout()
         Hub.shared.applyPrefs()
         hotKey.register(UserDefaults.standard.string(forKey: Pref.hotKey) ?? "none")

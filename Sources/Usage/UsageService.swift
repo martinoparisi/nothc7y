@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Network
 import Observation
 
@@ -21,6 +21,15 @@ enum Provider: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Shell command that signs its CLI in, and where to get the CLI when it is missing (agy has no login command).
+    var login: (command: String, install: String)? {
+        switch self {
+        case .claude: ("claude auth login", "https://code.claude.com/docs/en/setup")
+        case .antigravity: nil
+        case .chatgpt: ("codex login", "https://developers.openai.com/codex/cli")
+        }
+    }
+
     var prefKey: String {
         switch self {
         case .claude: Pref.usageClaude
@@ -33,7 +42,8 @@ enum Provider: String, CaseIterable, Identifiable {
 enum UsageState: Equatable {
     case loading
     case ok(UsageSnapshot)
-    case failed(String)
+    /// needsLogin: signing in to the provider's CLI fixes it.
+    case failed(String, needsLogin: Bool = false)
 }
 
 /// Reads plan limits with the credentials the official CLIs already keep on this Mac.
@@ -47,6 +57,8 @@ final class UsageService {
     @ObservationIgnored var onUpdate: (() -> Void)?
     @ObservationIgnored private var timer: Timer?
     private(set) var inFlight = false
+    /// Providers whose login was started from here and has not finished yet.
+    private(set) var signingIn: Set<Provider> = []
     /// After a 429 the provider is left alone until this date: 10, 20, 40, then 60 min (or Retry-After if longer).
     /// Persisted, so relaunching the app does not knock on a rate-limited endpoint again.
     @ObservationIgnored private var backoffUntil: [Provider: Date] = [:]
@@ -125,31 +137,89 @@ final class UsageService {
                 for provider in due {
                     group.addTask { (provider, await Self.fetch(provider)) }
                 }
-                for await (provider, result) in group {
-                    switch result {
-                    case .success(let snapshot):
-                        states[provider] = .ok(snapshot)
-                        fetchedAt[provider] = .now
-                        record(provider, snapshot)
-                        backoffUntil[provider] = nil
-                        strikes[provider] = nil
-                    case .failure(let error):
-                        if let retryAfter = error.retryAfter {
-                            let n = strikes[provider, default: 0]
-                            strikes[provider] = n + 1
-                            backoffUntil[provider] = .now.addingTimeInterval(max(retryAfter, UsageParsing.backoff(strikes: n)))
-                        }
-                        // Keep the last good numbers when a refresh fails transiently (offline, timeout, 429).
-                        if case .ok = states[provider] { continue }
-                        let until = backoffUntil[provider].map { "Limitato dal servizio, riprovo alle " + $0.formatted(date: .omitted, time: .shortened) }
-                        states[provider] = .failed(error.retryAfter != nil ? until ?? error.message : error.message)
-                    }
-                }
+                for await (provider, result) in group { apply(result, to: provider) }
             }
             inFlight = false
-            saveCache()
-            scheduleResetRefresh()
-            onUpdate?()
+            finishUpdate()
+        }
+    }
+
+    private func apply(_ result: Result<UsageSnapshot, UsageError>, to provider: Provider) {
+        switch result {
+        case .success(let snapshot):
+            states[provider] = .ok(snapshot)
+            fetchedAt[provider] = .now
+            record(provider, snapshot)
+            backoffUntil[provider] = nil
+            strikes[provider] = nil
+        case .failure(let error):
+            if let retryAfter = error.retryAfter {
+                let n = strikes[provider, default: 0]
+                strikes[provider] = n + 1
+                backoffUntil[provider] = .now.addingTimeInterval(max(retryAfter, UsageParsing.backoff(strikes: n)))
+            }
+            // Keep the last good numbers when a refresh fails transiently (offline, timeout, 429).
+            if case .ok = states[provider] { return }
+            let until = backoffUntil[provider].map { "Limitato dal servizio, riprovo alle " + $0.formatted(date: .omitted, time: .shortened) }
+            states[provider] = .failed(error.retryAfter != nil ? until ?? error.message : error.message,
+                                       needsLogin: error.needsLogin && provider.login != nil)
+        }
+    }
+
+    private func finishUpdate() {
+        saveCache()
+        scheduleResetRefresh()
+        onUpdate?()
+    }
+
+    // MARK: Sign in
+
+    /// Runs the CLI's own login in Terminal (it opens the browser and stores the token itself), then waits
+    /// up to 5 minutes for new credentials to appear and loads the limits.
+    func signIn(_ provider: Provider) {
+        guard let login = provider.login else { return }
+        let script = FileManager.default.temporaryDirectory.appending(path: "nothc7y-login-\(provider.rawValue).command")
+        let cli = login.command.split(separator: " ")[0]
+        // A login shell, so the CLI is found wherever the user's PATH has it.
+        let source = """
+            #!/bin/zsh -li
+            clear
+            if ! command -v \(cli) >/dev/null; then
+              echo "\(cli) non è installato. Apro la pagina per installarlo: poi riprova da nothc7y."
+              open "\(login.install)"
+            elif \(login.command); then
+              echo; echo "Accesso completato: puoi chiudere questa finestra."
+            else
+              echo; echo "Accesso non riuscito: riprova da nothc7y."
+            fi
+            """
+        do {
+            try source.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        } catch { return }
+        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+
+        guard signingIn.insert(provider).inserted else { return } // already waiting: just show Terminal again
+        Task {
+            defer { signingIn.remove(provider) }
+            let before = await Self.token(provider)
+            for _ in 0..<100 {
+                try? await Task.sleep(for: .seconds(3))
+                // Only the local token is polled; the service is asked once it changes.
+                guard let token = await Self.token(provider), token != before else { continue }
+                apply(await Self.fetch(provider), to: provider)
+                finishUpdate()
+                return
+            }
+        }
+    }
+
+    private nonisolated static func token(_ provider: Provider) async -> String? {
+        switch provider {
+        case .claude: await claudeCredentials()?.token
+        case .antigravity: nil
+        case .chatgpt: codexCredentials()?.token
         }
     }
 
@@ -184,7 +254,7 @@ final class UsageService {
                         + (UsageParsing.projectedExhaustion(w, now: .now).map { " (finisce ~\($0.formatted(date: .omitted, time: .shortened)))" } ?? "")
                 }
                 return "\(p.name): " + (parts.isEmpty ? "nessun limite" : parts.joined(separator: " · "))
-            case .failed(let message): return "\(p.name): \(message)"
+            case .failed(let message, _): return "\(p.name): \(message)"
             case .loading, nil: return "\(p.name): …"
             }
         }
@@ -250,24 +320,29 @@ final class UsageService {
 
     // MARK: Providers
 
-    private nonisolated static func claude() async throws -> UsageSnapshot {
+    private nonisolated static func claudeCredentials() async -> (token: String, plan: String?, expired: Bool)? {
         let keychain = try? await Shell.run("/usr/bin/security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"])
         let file = FileManager.default.contents(atPath: NSHomeDirectory() + "/.claude/.credentials.json")
         let candidates = [keychain, file].compactMap { $0.flatMap { UsageParsing.claudeToken($0) } }
-        guard let creds = candidates.first(where: { !$0.expired }) ?? candidates.first else {
-            throw UsageError("Accedi a Claude Code")
-        }
-        if creds.expired { throw UsageError("Token scaduto: apri Claude Code") }
+        return candidates.first(where: { !$0.expired }) ?? candidates.first
+    }
+
+    private nonisolated static func claude() async throws -> UsageSnapshot {
+        guard let creds = await claudeCredentials() else { throw UsageError("Accedi a Claude Code", needsLogin: true) }
+        if creds.expired { throw UsageError("Token scaduto: apri Claude Code", needsLogin: true) }
         let data = try await get("https://api.anthropic.com/api/oauth/usage",
                                  ["Authorization": "Bearer \(creds.token)", "anthropic-beta": "oauth-2025-04-20"],
                                  unauthorized: "Token scaduto: apri Claude Code")
         return try UsageParsing.claude(data, plan: creds.plan)
     }
 
-    private nonisolated static func chatgpt() async throws -> UsageSnapshot {
+    private nonisolated static func codexCredentials() -> (token: String, account: String?)? {
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? NSHomeDirectory() + "/.codex"
-        guard let raw = FileManager.default.contents(atPath: home + "/auth.json"),
-              let creds = UsageParsing.codexToken(raw) else { throw UsageError("Esegui codex login") }
+        return FileManager.default.contents(atPath: home + "/auth.json").flatMap(UsageParsing.codexToken)
+    }
+
+    private nonisolated static func chatgpt() async throws -> UsageSnapshot {
+        guard let creds = codexCredentials() else { throw UsageError("Accedi a Codex", needsLogin: true) }
         var headers = ["Authorization": "Bearer \(creds.token)"]
         headers["ChatGPT-Account-Id"] = creds.account
         let data = try await get("https://chatgpt.com/backend-api/wham/usage", headers, unauthorized: "Sessione scaduta: apri Codex")
@@ -293,7 +368,7 @@ final class UsageService {
         request.setValue("nothc7y", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401 || status == 403 { throw UsageError(unauthorized) }
+        if status == 401 || status == 403 { throw UsageError(unauthorized, needsLogin: true) }
         if status == 429 {
             let header = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
             throw UsageError("Troppe richieste, riprovo più tardi", retryAfter: header ?? 0)
@@ -306,8 +381,10 @@ final class UsageService {
 nonisolated struct UsageError: Error {
     let message: String
     var retryAfter: TimeInterval?
-    init(_ message: String, retryAfter: TimeInterval? = nil) {
+    var needsLogin = false
+    init(_ message: String, retryAfter: TimeInterval? = nil, needsLogin: Bool = false) {
         self.message = message
+        self.needsLogin = needsLogin
         self.retryAfter = retryAfter
     }
 }

@@ -97,6 +97,8 @@ final class Hub {
     @ObservationIgnored private var alertHide: DispatchWorkItem?
     var notchSize = CGSize(width: 185, height: 32)
     var hasHardwareNotch = true
+    /// Size of the transparent window the notch is drawn in: the panel has to fit inside it.
+    var canvas = CGSize(width: 820, height: 760)
     private(set) var tapActive = false
     /// The frontmost app covers the notch screen (video, game…): ambient wings step aside, HUDs still show.
     var fullscreenApp = false
@@ -104,6 +106,8 @@ final class Hub {
     /// The black shape in the panel (top-left origin): asymmetric wings put it off centre.
     @ObservationIgnored var shapeFrame: CGRect = .zero
     /// The split-off bubbles beside it (same space), by position (1 right, 2 left), for the same hit-testing.
+    /// The file shelf in the open panel (same space), zero when it is not there.
+    @ObservationIgnored var shelfFrame: CGRect = .zero
     @ObservationIgnored var bubbleFrames: [Int: CGRect] = [:]
 
     @ObservationIgnored private var hudHide: DispatchWorkItem?
@@ -324,7 +328,7 @@ final class Hub {
     func applyPrefs() {
         files.setEnabled(Pref.bool(Pref.liveFiles))
         devices.setEnabled(Pref.bool(Pref.showDevices) || Pref.bool(Pref.liveDeviceLow))
-        stats.configure(panelOpen: expanded && Pref.bool(Pref.showStats), alerts: Pref.bool(Pref.liveStatsAlerts))
+        stats.configure(panelOpen: expanded && Pref.statsVisible, alerts: Pref.bool(Pref.liveStatsAlerts))
         calendar.setEnabled(Pref.bool(Pref.showCalendar) || Pref.bool(Pref.liveCalendar))
         if !Pref.bool(Pref.liveClaudeWorking) { claudeRuns = [:] }
     }
@@ -444,7 +448,7 @@ final class Hub {
         guard value != expanded else { return }
         expanded = value
         controls.panelOpen = value
-        stats.configure(panelOpen: value && Pref.bool(Pref.showStats), alerts: Pref.bool(Pref.liveStatsAlerts))
+        stats.configure(panelOpen: value && Pref.statsVisible, alerts: Pref.bool(Pref.liveStatsAlerts))
         if value { devices.read() }
         updateHover(at: nil)
         if value {

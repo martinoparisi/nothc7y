@@ -31,9 +31,33 @@ private final class FirstMouseHostingView<V: View>: NSHostingView<V> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// Times the gaps between display-link callbacks on the main thread (see `openBench`).
+private final class FrameProbe: NSObject {
+    private(set) var gaps: [Double] = []
+    private var last: Double?
+    private var link: CADisplayLink?
+
+    init(view: NSView) {
+        super.init()
+        link = view.displayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    func reset() { gaps = []; last = nil }
+    func stop() { link?.invalidate(); link = nil }
+
+    @objc private func tick() {
+        let now = CACurrentMediaTime()
+        if let last { gaps.append(now - last) }
+        last = now
+    }
+}
+
 final class NotchWindowController {
-    /// Room for the widest expanded panel plus its shadow.
-    static let canvas = CGSize(width: 820, height: 460)
+    /// Room for the widest and tallest expanded panel plus its shadow, never more than the screen.
+    static func canvas(on screen: NSScreen) -> CGSize {
+        CGSize(width: min(820, screen.frame.width), height: min(760, screen.frame.height))
+    }
 
     private let hub: Hub
     private let panel = NotchPanel()
@@ -46,6 +70,7 @@ final class NotchWindowController {
     private var exitWatch: Timer?
     /// Opened from the keyboard: stays up until the shortcut again, a click outside, or the pointer passes through it.
     private var pinned = false
+    private var swipe = SwipeTracker()
     /// The drag pasteboard's count at the last mouse-down: a different count during a drag means a new drag session.
     private var dragBoardCount = NSPasteboard(name: .drag).changeCount
 
@@ -76,6 +101,14 @@ final class NotchWindowController {
             self?.pointer(event.type)
             return event
         }) { monitors.append(local) }
+        // Closed, the panel is click-through and the scroll goes to the app below: the global monitor sees it.
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.scroll(event) }
+        }) { monitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            if event.window === self?.panel { self?.scroll(event) }
+            return event
+        }) { monitors.append(local) }
         layout()
     }
 
@@ -103,7 +136,8 @@ final class NotchWindowController {
             hub.notchSize = CGSize(width: 185, height: menuBar > 0 ? menuBar : 24)
         }
         hub.hasHardwareNotch = hardware
-        let size = Self.canvas
+        let size = Self.canvas(on: target)
+        hub.canvas = size
         panel.setFrame(NSRect(x: (centerX - size.width / 2).rounded(), y: target.frame.maxY - size.height,
                               width: size.width, height: size.height), display: true)
         panel.orderFrontRegardless()
@@ -145,6 +179,28 @@ final class NotchWindowController {
         zone.origin.y -= 6
         zone.size.height += 8
         return zone
+    }
+
+    /// Two-finger swipe over the notch or the open panel: left for the next song, right for the previous one.
+    private func scroll(_ event: NSEvent) {
+        // Trackpads only (a mouse wheel has no phase), fingers down only (no momentum).
+        guard panel.isVisible, event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        let phase: SwipeTracker.Phase
+        switch event.phase {
+        case .began:
+            let p = NSEvent.mouseLocation
+            let q = CGPoint(x: p.x - panel.frame.minX, y: panel.frame.maxY - p.y)
+            // The shelf scrolls sideways on its own.
+            guard (hub.expanded ? shapeRect : hoverZone).contains(p), !hub.shelfFrame.contains(q),
+                  Pref.bool(Pref.swipeTracks), hub.media.track != nil else { return }
+            phase = .began
+        case .changed: phase = .changed
+        default: phase = .ended
+        }
+        let sign = event.isDirectionInvertedFromDevice ? 1.0 : -1.0 // "natural" deltas already follow the fingers
+        guard let direction = swipe.feed(dx: event.scrollingDeltaX * sign, dy: event.scrollingDeltaY * sign, phase: phase) else { return }
+        if direction == .left { hub.media.next() } else { hub.media.previous() }
+        if Pref.bool(Pref.haptics) { NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) }
     }
 
     private func pointer(_ type: NSEvent.EventType) {
@@ -212,7 +268,7 @@ final class NotchWindowController {
             CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: cg(p), mouseButton: .left)?.post(tap: .cghidEventTap)
         }
         let notch = NSPoint(x: panel.frame.midX, y: screen.frame.maxY - 4)
-        let away = NSPoint(x: panel.frame.midX, y: screen.frame.maxY - 520)
+        let away = NSPoint(x: panel.frame.midX, y: panel.frame.minY - 20)
         let side = NSPoint(x: panel.frame.midX + hub.notchSize.width / 2 + 120, y: screen.frame.maxY - 6)
         lines.append("trusted=\(AXIsProcessTrusted()) notch=\(hub.notchSize)")
         move(side)
@@ -292,6 +348,31 @@ final class NotchWindowController {
                 time("pointer()") { self.pointer(.mouseMoved) },
             ]
             try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// Dev benchmark (`-NCDebugState openbench -NCDebugLog <file>`): opens and closes the panel five times without
+    /// the pointer and logs the main-thread stalls (gaps between display frames) and the CPU time spent.
+    func openBench(log path: String) {
+        guard let view = panel.contentView else { return }
+        let probe = FrameProbe(view: view)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3)) // past launch work
+            probe.reset()
+            let start = Self.cpuTime()
+            for _ in 0..<5 {
+                hub.setExpanded(true)
+                try? await Task.sleep(for: .seconds(1))
+                hub.setExpanded(false)
+                try? await Task.sleep(for: .seconds(0.8))
+            }
+            let cpu = Self.cpuTime() - start, gaps = probe.gaps.sorted()
+            probe.stop()
+            guard !gaps.isEmpty else { return }
+            try? String(format: "frames=%d median=%.1fms p95=%.1fms p99=%.1fms worst=%.1fms over25ms=%d cpu=%.2fs", gaps.count,
+                        gaps[gaps.count / 2] * 1000, gaps[gaps.count * 95 / 100] * 1000, gaps[gaps.count * 99 / 100] * 1000,
+                        gaps[gaps.count - 1] * 1000, gaps.filter { $0 > 0.025 }.count, cpu)
+                .write(toFile: path, atomically: true, encoding: .utf8)
         }
     }
 

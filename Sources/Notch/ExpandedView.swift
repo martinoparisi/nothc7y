@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import SwiftUI
 
 /// The panel shown on hover: AI limits first, then now playing, then the system sliders.
@@ -22,8 +23,14 @@ struct ExpandedView: View {
     @AppStorage(Pref.showLyrics) private var showLyrics = true
     @AppStorage(Pref.showDevices) private var showDevices = true
     @AppStorage(Pref.showStats) private var showStats = true
+    @AppStorage(Pref.statCPU) private var statCPU = true
+    @AppStorage(Pref.statRAM) private var statRAM = true
+    @AppStorage(Pref.statNetwork) private var statNetwork = true
+    @AppStorage(Pref.statHeat) private var statHeat = true
+    @AppStorage(Pref.statsOrder) private var statsOrder = "cpu,ram,network,heat"
     @AppStorage(Pref.showCalendar) private var showCalendar = true
     @State private var dropTargeted = false
+    @State private var sectionsHeight: CGFloat = 0
 
     private var providers: [Provider] {
         Provider.allCases.filter {
@@ -35,10 +42,24 @@ struct ExpandedView: View {
         }
     }
 
+    private var stats: [String] {
+        let on = ["cpu": statCPU, "ram": statRAM, "network": statNetwork, "heat": statHeat]
+        return Pref.order(statsOrder, of: Pref.stats).filter { on[$0] == true }
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             topStrip
-            ForEach(Pref.order(sectionOrder), id: \.self) { section($0) }
+            // Everything on, on a small screen, can be taller than the window: then the sections scroll.
+            // Measured once laid out: ViewThatFits would size both versions on every frame of the opening.
+            let room = hub.canvas.height - notch.height - 66 // spacing, bottom padding and the shadow
+            Group {
+                if sectionsHeight > room {
+                    ScrollView(.vertical, showsIndicators: false) { measuredSections }.frame(height: room)
+                } else {
+                    measuredSections
+                }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 14)
@@ -55,16 +76,27 @@ struct ExpandedView: View {
         }
     }
 
+    private var measuredSections: some View {
+        sections.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { sectionsHeight = $0 }
+    }
+
+    private var sections: some View {
+        VStack(spacing: 12) {
+            ForEach(Pref.order(sectionOrder), id: \.self) { section($0) }
+        }
+    }
+
     @ViewBuilder
     private func section(_ id: String) -> some View {
         switch id {
         case "usage":
             if showUsage && !providers.isEmpty {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
-                    HStack(alignment: .top, spacing: 8) {
+                    FillGrid(minItemWidth: 150) {
                         ForEach(providers) { p in
                             UsageCard(provider: p, state: hub.usage.states[p], fetchedAt: hub.usage.fetchedAt[p], history: hub.usage.history,
-                                      showRemaining: showRemaining, now: context.date)
+                                      showRemaining: showRemaining, now: context.date, wide: providers.count == 1,
+                                      signingIn: hub.usage.signingIn.contains(p), signIn: { hub.usage.signIn(p) })
                         }
                     }
                 }
@@ -74,7 +106,7 @@ struct ExpandedView: View {
         case "calendar":
             if showCalendar, let next = hub.calendar.next { CalendarRow(next: next) }
         case "stats":
-            if showStats { StatsRow(stats: hub.stats) }
+            if showStats && !stats.isEmpty { StatsRow(stats: hub.stats, tiles: stats) }
         case "shelf":
             if !hub.shelf.isEmpty || hub.fileDragActive { ShelfSection(hub: hub, targeted: dropTargeted) }
         default:
@@ -159,6 +191,10 @@ private struct UsageCard: View {
     let history: [String: [UsagePoint]]
     let showRemaining: Bool
     let now: Date
+    /// The only card: its windows sit side by side instead of stretching across the panel.
+    let wide: Bool
+    let signingIn: Bool
+    let signIn: () -> Void
     @AppStorage(Pref.usageRefreshMinutes) private var refreshMinutes = 5.0
 
     /// Numbers older than two refresh intervals (offline, rate-limited) say how old they are.
@@ -168,9 +204,17 @@ private struct UsageCard: View {
         return Double(minutes) > refreshMinutes * 2 ? minutes : nil
     }
 
+    private var needsLogin: Bool {
+        if case .failed(_, needsLogin: true) = state { true } else { false }
+    }
+
     var body: some View {
         PanelHover { hovered in
-            if let url = provider.usageURL {
+            if needsLogin {
+                Button(action: signIn) { card(hovered: hovered, link: hovered) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Accedi a \(provider.name) dal Terminale")
+            } else if let url = provider.usageURL {
                 Button { NSWorkspace.shared.open(url) } label: { card(hovered: hovered, link: hovered) }
                     .buttonStyle(.plain)
                     .accessibilityHint("Apri la pagina dei limiti di \(provider.name)")
@@ -186,7 +230,7 @@ private struct UsageCard: View {
             HStack(spacing: 6) {
                 Circle().fill(provider.color).frame(width: 7, height: 7)
                 Text(provider.name).font(.system(size: 12, weight: .semibold, design: .rounded))
-                if link {
+                if link && !needsLogin {
                     Image(systemName: "arrow.up.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
@@ -206,16 +250,27 @@ private struct UsageCard: View {
             }
             switch state {
             case .ok(let s):
-                ForEach(s.windows.prefix(3)) { w in
-                    // The chart sits over the row, same size: the card stays as clean as it is and never changes height.
-                    let points = history[UsageService.historyKey(provider, w)] ?? []
-                    let chart = hovered && points.count >= 2 && w.length != nil
-                    row(w)
-                        .opacity(chart ? 0 : 1)
-                        .overlay { if chart, let span = w.length { historyRow(w, points, span: span) } }
-                        .animation(.easeOut(duration: 0.18), value: chart)
+                FillGrid(minItemWidth: wide ? 150 : .infinity, spacing: wide ? 16 : 7) {
+                    ForEach(s.windows.prefix(3)) { w in
+                        // The chart sits over the row, same size: the card stays as clean as it is and never changes height.
+                        let points = history[UsageService.historyKey(provider, w)] ?? []
+                        let chart = hovered && points.count >= 2 && w.length != nil
+                        row(w)
+                            .opacity(chart ? 0 : 1)
+                            .overlay { if chart, let span = w.length { historyRow(w, points, span: span) } }
+                            .animation(.easeOut(duration: 0.18), value: chart)
+                    }
                 }
-            case .failed(let message):
+            case .failed(let message, needsLogin: true):
+                Text(signingIn ? "Completa l'accesso nel browser" : message)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Label(signingIn ? "Riapri" : "Accedi", systemImage: "person.crop.circle")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Capsule().fill(Color.white.opacity(hovered ? 0.24 : 0.14)))
+            case .failed(let message, _):
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
@@ -226,7 +281,7 @@ private struct UsageCard: View {
             }
         }
         .padding(10)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) // as tall as its neighbours
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(link ? 0.11 : 0.07)))
         .accessibilityElement(children: .combine)
     }
@@ -459,19 +514,30 @@ private struct CalendarRow: View {
     private static func clock(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
 }
 
-/// CPU, memory, network and heat in four small tiles.
+/// CPU, memory, network and heat in small tiles: the ones picked in Settings, in that order, sharing the row.
 private struct StatsRow: View {
     let stats: SystemStats
+    let tiles: [String]
 
     var body: some View {
-        let mem = stats.memoryUsed / stats.memoryTotal
-        HStack(alignment: .top, spacing: 8) {
+        FillGrid(minItemWidth: 112) {
+            ForEach(tiles, id: \.self) { tile($0) }
+        }
+    }
+
+    @ViewBuilder
+    private func tile(_ id: String) -> some View {
+        switch id {
+        case "cpu":
             tile("cpu", "CPU", "\(Int((stats.cpu * 100).rounded()))%", level: stats.cpu)
-            tile("memorychip", "RAM", String(format: "%.1f / %.0f GB", stats.memoryUsed / 1_073_741_824, stats.memoryTotal / 1_073_741_824), level: mem)
+        case "ram":
+            tile("memorychip", "RAM", String(format: "%.1f / %.0f GB", stats.memoryUsed / 1_073_741_824, stats.memoryTotal / 1_073_741_824),
+                 level: stats.memoryUsed / stats.memoryTotal)
+        case "network":
             tile("arrow.up.arrow.down", "Rete", "↓\(Self.rate(stats.down)) ↑\(Self.rate(stats.up))", level: nil)
+        default:
             tile("thermometer.medium", "Calore", heat.0, level: nil, tint: heat.1)
         }
-        .fixedSize(horizontal: false, vertical: true) // all tiles as tall as the tallest
     }
 
     private var heat: (String, Color) {
@@ -593,28 +659,44 @@ private struct CapsuleSlider: View {
     }
 }
 
+/// A plain button that builds its menu on click. A SwiftUI `Menu` here was the slowest thing in the panel: its label is an
+/// AppKit view redrawn on every frame of the opening, and its items ask Core Audio for every device each time.
 private struct OutputPicker: View {
     let controls: SystemControls
 
     var body: some View {
-        Menu {
-            ForEach(controls.outputDevices()) { device in
-                Button {
-                    controls.selectOutput(device.id)
-                } label: {
-                    if device.id == controls.currentOutput { Label(device.name, systemImage: "checkmark") } else { Text(device.name) }
-                }
+        PanelHover { hovered in
+            Button { OutputMenu.show(controls) } label: {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
-        } label: {
-            Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 13, weight: .semibold))
+            .buttonStyle(.plain)
+            .foregroundStyle(hovered ? .primary : .secondary)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundStyle(.secondary)
         .accessibilityHint("Uscita audio")
         .accessibilityLabel("Uscita audio: \(controls.outputName)")
     }
+}
+
+private final class OutputMenu: NSObject {
+    private let controls: SystemControls
+    private init(_ controls: SystemControls) { self.controls = controls }
+
+    /// Returns once the menu closes: the target only has to live that long.
+    static func show(_ controls: SystemControls) {
+        let target = OutputMenu(controls), menu = NSMenu()
+        for device in controls.outputDevices() {
+            let item = menu.addItem(withTitle: device.name, action: #selector(pick), keyEquivalent: "")
+            item.target = target
+            item.tag = Int(device.id)
+            item.state = device.id == controls.currentOutput ? .on : .off
+        }
+        withExtendedLifetime(target) { _ = menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+    }
+
+    @objc private func pick(_ item: NSMenuItem) { controls.selectOutput(AudioObjectID(item.tag)) }
 }
 
 private struct BatteryChip: View {
@@ -794,6 +876,8 @@ private struct ShelfSection: View {
                 .strokeBorder(Color.white.opacity(targeted ? 0.55 : 0), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
         }
         .animation(.easeOut(duration: 0.15), value: targeted)
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { hub.shelfFrame = $0 }
+        .onDisappear { hub.shelfFrame = .zero }
     }
 }
 

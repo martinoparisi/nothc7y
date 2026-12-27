@@ -42,6 +42,7 @@ struct NotchRootView: View {
     @AppStorage(Pref.idleCharging) private var idleCharging = false
     @AppStorage(Pref.usageShowRemaining) private var showRemaining = false
     @AppStorage(Pref.maxActivities) private var maxActivities = 3
+    @AppStorage(Pref.hideLiveInFullscreen) private var hideLiveInFullscreen = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The mode currently on screen, to tell growing from shrinking when the next one arrives.
     @State private var shownMode: NotchMode = .idle
@@ -58,6 +59,9 @@ struct NotchRootView: View {
         case .expanded: cornerRadius
         }
         let accent = artworkTint ? hub.media.tint.map(Color.init(nsColor:)) ?? Color(hex: accentHex) : Color(hex: accentHex)
+        // Idle draws nothing over a real notch (it is black anyway), so screen recordings show no black box.
+        // Without one the shape is all there is to see: it stays, except over full-screen apps.
+        let hidden = mode == .idle && (hub.hasHardwareNotch || hub.fullscreenApp && hideLiveInFullscreen)
         // 9 → 10 → 100 changes the wing's width: that resize gets its own spring.
         let hudDigits = hub.hud.map { String(Int((HUDView.describe($0, hub.controls).0 * 100).rounded())).count } ?? 0
 
@@ -66,12 +70,14 @@ struct NotchRootView: View {
         ZStack(alignment: Alignment(horizontal: .notchCenter, vertical: .top)) { content(mode, notch: notch, accent: accent) }
             .padding(.horizontal, ear)
             .frame(width: width(mode, notch: notch).map { $0 + 2 * ear }, height: height(mode, notch: notch), alignment: .top)
-            .background(Color.black.opacity(mode == .idle ? 0 : 1)
-                // Idle draws nothing (the hardware notch is black anyway), so screen recordings show no black box.
-                // The fade waits for the shape to shrink back behind the notch, so it never shows grey on screen.
-                .animation(mode == .idle ? .linear(duration: 0.12).delay(0.38) : .linear(duration: 0.03), value: mode == .idle))
             .clipShape(NotchShape(topRadius: ear, bottomRadius: bottom))
-            .shadow(color: .black.opacity(mode == .expanded ? 0.55 : 0), radius: 18, y: 8)
+            .background {
+                // The shadow belongs to the plain shape: cast by the whole content, it would be redrawn on every frame.
+                NotchShape(topRadius: ear, bottomRadius: bottom).fill(.black)
+                    .shadow(color: .black.opacity(mode == .expanded ? 0.55 : 0), radius: 18, y: 8)
+                    // The fade waits for the shape to shrink back behind the notch, so it never shows grey on screen.
+                    .animation(hidden ? .linear(duration: 0.12).delay(0.38) : .linear(duration: 0.03)) { $0.opacity(hidden ? 0 : 1) }
+            }
             // Second and third activity: bubbles that split off the shape, right then left. Drawn behind it,
             // so they emerge from under its edge.
             .background(alignment: .topTrailing) { bubble(extra.count > 0 ? extra[0] : nil, position: 1, notch: notch, accent: accent) }
@@ -120,7 +126,7 @@ struct NotchRootView: View {
     private func width(_ mode: NotchMode, notch: CGSize) -> CGFloat? {
         switch mode {
         case .idle: notch.width
-        case .expanded: max(expandedWidth, notch.width + 260)
+        case .expanded: min(max(expandedWidth, notch.width + 260), hub.canvas.width - 40)
         default: nil
         }
     }
@@ -179,7 +185,9 @@ struct NotchRootView: View {
                 .transition(wings)
         case .expanded:
             ExpandedView(hub: hub, notch: notch, accent: accent)
-                .transition(reduceMotion ? .opacity : .island(scale: 0.9, anchor: .top))
+                // No scale or blur here: on a view this big they redraw every icon and text on each frame.
+                .transition(.asymmetric(insertion: .opacity.animation(.smooth(duration: 0.28).delay(0.08)),
+                                        removal: .opacity.animation(.smooth(duration: 0.12))))
         }
     }
 }
@@ -724,7 +732,7 @@ final class VisualizerView: NSView {
         remote.image = NSImage(systemSymbolName: "airplayaudio", accessibilityDescription: "In riproduzione su un altro dispositivo")?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
         remote.imageScaling = .scaleProportionallyDown
-        remote.alphaValue = 0
+        remote.isHidden = true // even when transparent, AppKit redraws the symbol on every frame of a resize
         addSubview(remote)
     }
 
@@ -807,10 +815,14 @@ final class VisualizerView: NSView {
         }
     }
 
-    /// Cross-fades bars and icon; a no-op when already there, since this runs every frame.
+    /// Swaps bars and icon; a no-op when already there, since this runs every frame.
     private func setRemote(_ on: Bool) {
-        guard (remote.alphaValue > 0.5) != on else { return }
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.25; remote.animator().alphaValue = on ? 1 : 0 }
+        guard remote.isHidden == on else { return }
+        remote.isHidden = !on
+        if on {
+            remote.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.25; remote.animator().alphaValue = 1 }
+        }
         bars.forEach { $0.opacity = on ? 0 : 1 } // implicit layer animation
     }
 

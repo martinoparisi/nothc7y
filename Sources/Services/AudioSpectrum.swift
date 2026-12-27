@@ -9,7 +9,11 @@ import os
 final class AudioSpectrum {
     static let shared = AudioSpectrum()
     private var users = 0
-    private var engine: (levels: () -> [Float]?, stop: () -> Void)?
+    private var engine: (levels: () -> [Float]?, stop: @Sendable () -> Void)?
+    private var starting = false
+    private var stopLater: DispatchWorkItem?
+    /// Creating and destroying a tap blocks for tens of ms: never on the main thread.
+    private let queue = DispatchQueue(label: "nothc7y.spectrum.setup", qos: .userInitiated)
 
     enum Signal { case unavailable, silent, live([Float]) }
 
@@ -17,7 +21,7 @@ final class AudioSpectrum {
     /// silent: the tap runs but hears nothing while the player says it is playing, i.e. the music plays on
     /// another device (Spotify Connect, AirPlay from the phone...).
     var signal: Signal {
-        guard let engine else { return .unavailable }
+        guard let engine else { return starting ? .live([0, 0, 0, 0, 0]) : .unavailable }
         return engine.levels().map(Signal.live) ?? .silent
     }
 
@@ -27,15 +31,36 @@ final class AudioSpectrum {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "NCNoTap") { return } // screenshots without the permission prompt
         #endif
-        let tap = TapEngine()
-        if tap.start() { engine = (tap.levels, tap.stop) }
+        stopLater?.cancel()
+        stopLater = nil
+        guard engine == nil, !starting else { return }
+        starting = true
+        queue.async {
+            let tap = TapEngine()
+            let ok = tap.start()
+            DispatchQueue.main.async {
+                self.starting = false
+                if ok { self.engine = (tap.levels, tap.stop) }
+                if self.users == 0 { self.scheduleStop() }
+            }
+        }
     }
 
     func release() {
         users = max(0, users - 1)
-        guard users == 0 else { return }
-        engine?.stop()
-        engine = nil
+        if users == 0 { scheduleStop() }
+    }
+
+    /// A few seconds of grace: opening and closing the panel swaps the bars, the tap can stay up meanwhile.
+    private func scheduleStop() {
+        stopLater?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.users == 0, let stop = self.engine?.stop else { return }
+            self.engine = nil
+            self.queue.async { stop() }
+        }
+        stopLater = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
     }
 }
 
