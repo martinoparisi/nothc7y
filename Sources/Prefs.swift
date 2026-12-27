@@ -13,6 +13,7 @@ nonisolated enum Pref {
     static let collapseDelay = "collapseDelay"
     static let clickToExpand = "clickToExpand"
     static let haptics = "haptics"
+    static let swipeTracks = "swipeTracks"            // two-finger swipe on the notch: next / previous song
     // Appearance
     static let expandedWidth = "expandedWidth"
     static let cornerRadius = "cornerRadius"
@@ -51,6 +52,11 @@ nonisolated enum Pref {
     static let showDevices = "showDevices"               // Bluetooth mouse/keyboard/trackpad levels in the panel
     static let liveDeviceLow = "liveDeviceLow"
     static let showStats = "showStats"                   // CPU, RAM, network, heat row
+    static let statCPU = "statCPU"
+    static let statRAM = "statRAM"
+    static let statNetwork = "statNetwork"
+    static let statHeat = "statHeat"
+    static let statsOrder = "statsOrder"                 // comma list of cpu, ram, network, heat
     static let liveStatsAlerts = "liveStatsAlerts"
     static let showLyrics = "showLyrics"                 // synced lyrics from lrclib.net
     static let showCalendar = "showCalendar"             // next event row
@@ -81,6 +87,7 @@ nonisolated enum Pref {
         collapseDelay: 0.35,
         clickToExpand: true,
         haptics: true,
+        swipeTracks: true,
         expandedWidth: 600.0,
         cornerRadius: 26.0,
         artworkTint: true,
@@ -116,6 +123,11 @@ nonisolated enum Pref {
         showDevices: true,
         liveDeviceLow: true,
         showStats: true,
+        statCPU: true,
+        statRAM: true,
+        statNetwork: true,
+        statHeat: true,
+        statsOrder: "cpu,ram,network,heat",
         liveStatsAlerts: true,
         showLyrics: true,
         showCalendar: true,
@@ -136,13 +148,21 @@ nonisolated enum Pref {
 
     static let sections = ["usage", "media", "controls", "shelf", "calendar", "stats"]
 
+    /// The tiles of the statistics row, by id, with the key that switches each one on.
+    static let statKeys = ["cpu": statCPU, "ram": statRAM, "network": statNetwork, "heat": statHeat]
+
     /// Stored order, repaired: unknown ids dropped, missing ones appended.
-    static func order(_ raw: String) -> [String] {
-        let listed = raw.split(separator: ",").map(String.init).filter(sections.contains)
+    static func order(_ raw: String, of known: [String] = sections) -> [String] {
+        let listed = raw.split(separator: ",").map(String.init).filter(known.contains)
         var seen = Set<String>()
         let unique = listed.filter { seen.insert($0).inserted }
-        return unique + sections.filter { !unique.contains($0) }
+        return unique + known.filter { !unique.contains($0) }
     }
+
+    static let stats = ["cpu", "ram", "network", "heat"]
+
+    /// The statistics row has something to show: it is on and at least one tile is.
+    static var statsVisible: Bool { bool(showStats) && statKeys.values.contains(where: bool) }
 
     static func bool(_ key: String) -> Bool { UserDefaults.standard.bool(forKey: key) }
     static func double(_ key: String) -> Double { UserDefaults.standard.double(forKey: key) }

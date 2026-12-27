@@ -28,16 +28,19 @@ App personale, non sandbox e basata su API private di macOS: non è pensata per 
 - **CPU o temperatura alte**.
 - **Più cose insieme**: se c'è più di un'attività la notch si divide, come la Dynamic Island: la prima resta nella notch, la seconda esce in una bolla a destra, la terza a sinistra. Quante mostrarne (da 1 a 3) si sceglie in Impostazioni › Attività.
 - Avvisi solo in orizzontale, animazioni stile Dynamic Island, notch trasparente da ferma (niente rettangolo nero nelle registrazioni), copertina nascosta con app a tutto schermo.
+- **Mac senza notch**: la notch virtuale resta visibile anche da ferma; sparisce con le app a tutto schermo (se è attivo «Nascondi la copertina con app a tutto schermo») o spegnendola in Impostazioni › Generale.
+- **Swipe con due dita** sul trackpad, sopra la notch o il pannello: a sinistra brano successivo, a destra precedente. Si spegne in Impostazioni › Notch.
 
 ### Pannello aperto
-Si apre passando col mouse, con un clic o con la scorciatoia (default ⌃⌥⌘N). Le sezioni si possono riordinare.
-- **Limiti AI** di Claude, AGY (Antigravity) e ChatGPT (Codex): percentuale usata o rimanente, ora di reset, proiezione «finisce ~HH:MM» se al ritmo attuale il limite finisce prima del reset, storico al passaggio del mouse. Il clic apre la pagina di utilizzo del servizio.
+Si apre passando col mouse, con un clic o con la scorciatoia (default ⌃⌥⌘N). Le sezioni si possono riordinare, si dividono lo spazio in base a cosa è acceso (se non bastano le colonne vanno su più righe) e scorrono se lo schermo è troppo basso.
+- **Limiti AI** di Claude, AGY (Antigravity) e ChatGPT (Codex): percentuale usata o rimanente, ora di reset, proiezione «finisce ~HH:MM» se al ritmo attuale il limite finisce prima del reset, storico al passaggio del mouse. Il clic apre la pagina di utilizzo del servizio. Quali AI mostrare si sceglie in Impostazioni › Limiti AI.
+- **Accesso alle AI**: se manca l'accesso a Claude Code o Codex, la card mostra «Accedi»: apre il Terminale con `claude auth login` o `codex login` e carica i limiti appena l'accesso è completato. C'è anche in Impostazioni › Limiti AI.
 - **Player**: copertina, titolo che scorre se lungo, play/pausa, avanti, indietro, avanzamento; testi sincronizzati da [LRCLIB](https://lrclib.net).
 - **Controlli**: slider di volume, luminosità schermo e tastiera, selettore dell'uscita audio.
 - **Batteria**: percentuale e tempo rimanente; il clic attiva o disattiva il risparmio energetico (la prima volta chiede la password admin e installa `/etc/sudoers.d/nothc7y`, limitato a `pmset -a lowpowermode 0|1`).
 - **Mensola file**: trascina file sulla notch per parcheggiarli; poi trascinali fuori, aprili o mandali via AirDrop. Salva riferimenti, non copie.
 - **Prossimo evento** del calendario (24 h).
-- **Statistiche**: CPU, memoria, rete, stato termico.
+- **Statistiche**: CPU, memoria, rete, stato termico. Ogni riquadro si può spegnere e riordinare in Impostazioni › Pannello.
 - **Dispositivi Bluetooth** con il livello della batteria.
 
 ### Altro
@@ -59,7 +62,7 @@ Si apre passando col mouse, con un clic o con la scorciatoia (default ⌃⌥⌘N
 | Testi | lrclib.net (solo titolo, artista, album e durata, solo col player visibile) |
 | Calendario | EventKit (chiede il permesso la prima volta) |
 
-I token restano sul Mac, vanno solo al loro servizio e **non vengono mai rinnovati** dall'app (rinnovarli sloggherebbe la CLI): se scadono il pannello dice di aprire Claude Code. I limiti sono in cache su disco con backoff sui 429.
+I token restano sul Mac, vanno solo al loro servizio e **non vengono mai rinnovati** dall'app (rinnovarli sloggherebbe la CLI): se scadono il pannello propone di accedere di nuovo con la CLI ufficiale. I limiti sono in cache su disco con backoff sui 429.
 
 ## Permessi
 
@@ -120,5 +123,7 @@ Tools/        make-icon.swift
 ## Debug
 
 Argomenti di lancio per vedere uno stato senza usare il mouse: `open nothc7y.app --args -NCDebugState <stato>`, con `expanded`, `hud`, `charging`, `track`, `alert`, `lowbattery`, `settings`, `shelf`, `airpods`, `notice`, `download`, `awake`, `split` (tre attività insieme) e altri (vedi `Hub.debug`).
+
+`-NCDebugState openbench -NCDebugLog <file>` apre e chiude il pannello cinque volte e scrive quanti fotogrammi si perdono.
 
 Autotest con log: `-NCDebugState hovertest|keytest|hotkeytest -NCDebugLog <file>`. `hovertest` e `keytest` muovono il puntatore e premono tasti veri: non lanciarli mentre usi il Mac.

@@ -92,6 +92,7 @@ private struct NotchTab: View {
     @AppStorage(Pref.collapseDelay) private var collapseDelay = 0.35
     @AppStorage(Pref.clickToExpand) private var clickToExpand = true
     @AppStorage(Pref.haptics) private var haptics = true
+    @AppStorage(Pref.swipeTracks) private var swipeTracks = true
     @AppStorage(Pref.hotKey) private var hotKey = "ctrlOptCmdN"
     @AppStorage(Pref.expandedWidth) private var expandedWidth = 600.0
     @AppStorage(Pref.cornerRadius) private var cornerRadius = 26.0
@@ -111,6 +112,7 @@ private struct NotchTab: View {
                 Picker("Scorciatoia da tastiera", selection: $hotKey) {
                     ForEach(HotKey.presets, id: \.id) { Text($0.title).tag($0.id) }
                 }
+                Toggle("Cambia brano scorrendo con due dita (sinistra: successivo, destra: precedente)", isOn: $swipeTracks)
                 Toggle("Feedback aptico sul trackpad", isOn: $haptics)
             }
             Section("Aspetto") {
@@ -132,10 +134,6 @@ private struct NotchTab: View {
 
 private struct ModulesTab: View {
     @AppStorage(Pref.showUsage) private var showUsage = true
-    @AppStorage(Pref.usageClaude) private var usageClaude = true
-    @AppStorage(Pref.usageAntigravity) private var usageAntigravity = true
-    @AppStorage(Pref.usageChatGPT) private var usageChatGPT = true
-    @AppStorage(Pref.usageShowRemaining) private var showRemaining = false
     @AppStorage(Pref.showNowPlaying) private var showNowPlaying = true
     @AppStorage(Pref.showSliders) private var showSliders = true
     @AppStorage(Pref.sliderVolume) private var sliderVolume = true
@@ -147,10 +145,12 @@ private struct ModulesTab: View {
     @AppStorage(Pref.showLyrics) private var showLyrics = true
     @AppStorage(Pref.showDevices) private var showDevices = true
     @AppStorage(Pref.showStats) private var showStats = true
+    @AppStorage(Pref.statsOrder) private var statsOrder = "cpu,ram,network,heat"
     @AppStorage(Pref.showCalendar) private var showCalendar = true
 
     private static let sectionNames = ["usage": "Limiti AI", "media": "In riproduzione", "controls": "Controlli", "shelf": "Mensola file",
                                        "calendar": "Prossimo evento", "stats": "Statistiche sistema"]
+    private static let statNames = ["cpu": "CPU", "ram": "RAM", "network": "Rete", "heat": "Calore"]
 
     var body: some View {
         Form {
@@ -160,28 +160,14 @@ private struct ModulesTab: View {
                     HStack {
                         Text(Self.sectionNames[id] ?? id)
                         Spacer()
-                        Button { move(order, index, by: -1) } label: { Image(systemName: "chevron.up") }
-                            .disabled(index == 0)
-                            .accessibilityLabel("Sposta su \(Self.sectionNames[id] ?? id)")
-                        Button { move(order, index, by: 1) } label: { Image(systemName: "chevron.down") }
-                            .disabled(index == order.count - 1)
-                            .accessibilityLabel("Sposta giù \(Self.sectionNames[id] ?? id)")
+                        MoveButtons(name: Self.sectionNames[id] ?? id, order: order, index: index, stored: $sectionOrder)
                     }
-                    .buttonStyle(.borderless)
                 }
             }
             Section("Limiti AI") {
                 Toggle("Mostra i limiti", isOn: $showUsage)
-                Group {
-                    Toggle("Claude", isOn: $usageClaude)
-                    Toggle("AGY (Antigravity)", isOn: $usageAntigravity)
-                    Toggle("ChatGPT (Codex)", isOn: $usageChatGPT)
-                    Picker("Percentuale", selection: $showRemaining) {
-                        Text("Usata").tag(false)
-                        Text("Rimanente").tag(true)
-                    }
-                }
-                .disabled(!showUsage)
+                Text("Quali AI mostrare si sceglie nella scheda Limiti AI.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("In riproduzione") {
                 Toggle("Mostra il player", isOn: $showNowPlaying)
@@ -192,7 +178,15 @@ private struct ModulesTab: View {
                 Toggle("Mostra il prossimo evento del Calendario, con il link della call", isOn: $showCalendar)
             }
             Section("Statistiche sistema") {
-                Toggle("CPU, RAM, rete e calore", isOn: $showStats)
+                Toggle("Mostra le statistiche", isOn: $showStats)
+                let order = Pref.order(statsOrder, of: Pref.stats)
+                ForEach(Array(order.enumerated()), id: \.element) { index, id in
+                    HStack {
+                        PrefToggle(title: Self.statNames[id] ?? id, key: Pref.statKeys[id] ?? id)
+                        MoveButtons(name: Self.statNames[id] ?? id, order: order, index: index, stored: $statsOrder)
+                    }
+                }
+                .disabled(!showStats)
             }
             Section("Controlli") {
                 Toggle("Mostra gli slider", isOn: $showSliders)
@@ -210,12 +204,43 @@ private struct ModulesTab: View {
     }
 }
 
-extension ModulesTab {
-    fileprivate func move(_ order: [String], _ index: Int, by offset: Int) {
+/// Up and down arrows that reorder a comma-separated list kept in the preferences.
+private struct MoveButtons: View {
+    let name: String
+    let order: [String]
+    let index: Int
+    @Binding var stored: String
+
+    var body: some View {
+        HStack {
+            Button { move(by: -1) } label: { Image(systemName: "chevron.up") }
+                .disabled(index == 0)
+                .accessibilityLabel("Sposta su \(name)")
+            Button { move(by: 1) } label: { Image(systemName: "chevron.down") }
+                .disabled(index == order.count - 1)
+                .accessibilityLabel("Sposta giù \(name)")
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func move(by offset: Int) {
         var o = order
         o.swapAt(index, index + offset)
-        sectionOrder = o.joined(separator: ",")
+        stored = o.joined(separator: ",")
     }
+}
+
+/// A toggle for a preference whose key is only known at run time (on by default).
+private struct PrefToggle: View {
+    let title: String
+    @AppStorage private var isOn: Bool
+
+    init(title: String, key: String) {
+        self.title = title
+        _isOn = AppStorage(wrappedValue: true, key)
+    }
+
+    var body: some View { Toggle(title, isOn: $isOn) }
 }
 
 private struct ActivitiesTab: View {
@@ -322,19 +347,29 @@ private struct AITab: View {
     let hub: Hub
     @AppStorage(Pref.usageRefreshMinutes) private var refreshMinutes = 5.0
     @AppStorage(Pref.agyPath) private var agyPath = ""
+    @AppStorage(Pref.showUsage) private var showUsage = true
+    @AppStorage(Pref.usageShowRemaining) private var showRemaining = false
 
     var body: some View {
         Form {
+            Section("AI attive") {
+                ForEach(Provider.allCases) { p in
+                    ProviderRow(provider: p, usage: hub.usage)
+                }
+                if !showUsage {
+                    Text("I limiti sono nascosti: riattivali nella scheda Pannello.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Picker("Percentuale", selection: $showRemaining) {
+                    Text("Usata").tag(false)
+                    Text("Rimanente").tag(true)
+                }
+            }
             Section("Aggiornamento") {
                 LabeledSlider(title: "Ogni", value: $refreshMinutes, range: 1...30, step: 1, format: { "\(Int($0)) min" })
                 Text("All'apertura della notch i dati vengono aggiornati se hanno più di 3 minuti.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Aggiorna ora") { hub.usage.refresh() }
-            }
-            Section("Stato") {
-                ForEach(Provider.allCases) { p in
-                    LabeledContent(p.name) { Text(status(p)).foregroundStyle(.secondary) }
-                }
             }
             Section("Fonti") {
                 Text("Claude: token di Claude Code nel Portachiavi. ChatGPT: ~/.codex/auth.json. AGY: `agy usage`. I token restano sul Mac e vanno solo al loro servizio; nothc7y non li rinnova mai.")
@@ -344,11 +379,46 @@ private struct AITab: View {
         }
         .formStyle(.grouped)
     }
+}
 
-    private func status(_ p: Provider) -> String {
-        switch hub.usage.states[p] {
+/// One AI: whether it is shown, what it last answered, and the way to sign in when that is what is missing.
+private struct ProviderRow: View {
+    let provider: Provider
+    let usage: UsageService
+    @AppStorage private var isOn: Bool
+
+    init(provider: Provider, usage: UsageService) {
+        self.provider = provider
+        self.usage = usage
+        _isOn = AppStorage(wrappedValue: true, provider.prefKey)
+    }
+
+    var body: some View {
+        HStack {
+            Toggle(isOn: $isOn) {
+                Text(title)
+                if isOn { Text(status) }
+            }
+            .onChange(of: isOn) { if isOn { usage.refresh(maxAge: 180) } }
+            if isOn, case .failed(_, needsLogin: true) = usage.states[provider] {
+                Button("Accedi…") { usage.signIn(provider) }
+            }
+        }
+    }
+
+    private var title: String {
+        switch provider {
+        case .claude: "Claude"
+        case .antigravity: "AGY (Antigravity)"
+        case .chatgpt: "ChatGPT (Codex)"
+        }
+    }
+
+    private var status: String {
+        if usage.signingIn.contains(provider) { return "Completa l'accesso nel browser" }
+        return switch usage.states[provider] {
         case .ok(let s): s.windows.map { "\($0.label) \(Int(($0.used * 100).rounded()))%" }.joined(separator: " · ")
-        case .failed(let m): m
+        case .failed(let message, _): message
         case .loading, nil: "—"
         }
     }

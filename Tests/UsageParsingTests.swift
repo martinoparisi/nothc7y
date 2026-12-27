@@ -83,6 +83,38 @@ final class UsageParsingTests: XCTestCase {
         XCTAssertEqual(Pref.order("media,usage,controls"), ["media", "usage", "controls", "shelf", "calendar", "stats"], "a new section joins at the end")
     }
 
+    func testStatsOrderRepair() {
+        XCTAssertEqual(Pref.order("heat,cpu", of: Pref.stats), ["heat", "cpu", "ram", "network"])
+        XCTAssertEqual(Pref.order("usage,ram,ram", of: Pref.stats), ["ram", "cpu", "network", "heat"], "ids of other lists are dropped")
+        XCTAssertEqual(Set(Pref.stats), Set(Pref.statKeys.keys), "every tile has its switch")
+    }
+
+    func testFillGridRows() {
+        func rows(_ count: Int, _ width: CGFloat) -> [Int] { FillGrid.rows(count: count, width: width, minItemWidth: 100, spacing: 10) }
+        XCTAssertEqual(rows(0, 500), [])
+        XCTAssertEqual(rows(1, 500), [1])
+        XCTAssertEqual(rows(4, 430), [4], "exactly four fit")
+        XCTAssertEqual(rows(4, 429), [2, 2], "rows stay even: no lonely tile")
+        XCTAssertEqual(rows(5, 330), [3, 2])
+        XCTAssertEqual(rows(3, 50), [1, 1, 1], "narrower than a tile")
+        XCTAssertEqual(FillGrid.rows(count: 3, width: 500, minItemWidth: .infinity, spacing: 7), [1, 1, 1])
+    }
+
+    func testSwipe() {
+        var s = SwipeTracker()
+        XCTAssertNil(s.feed(dx: -90, dy: 0, phase: .changed), "a swipe that began elsewhere")
+        XCTAssertNil(s.feed(dx: -10, dy: 0, phase: .began))
+        XCTAssertNil(s.feed(dx: -20, dy: 2, phase: .changed))
+        XCTAssertEqual(s.feed(dx: -20, dy: 2, phase: .changed), .left)
+        XCTAssertNil(s.feed(dx: -200, dy: 0, phase: .changed), "one song per swipe")
+        XCTAssertNil(s.feed(dx: 0, dy: 0, phase: .began))
+        XCTAssertEqual(s.feed(dx: 45, dy: 0, phase: .changed), .right)
+        XCTAssertNil(s.feed(dx: 0, dy: 0, phase: .began))
+        XCTAssertNil(s.feed(dx: 50, dy: 60, phase: .changed), "vertical or slanted scroll")
+        XCTAssertNil(s.feed(dx: 0, dy: 0, phase: .ended))
+        XCTAssertNil(s.feed(dx: 90, dy: 0, phase: .changed), "after the fingers lift")
+    }
+
     func testBackoff() {
         XCTAssertEqual((0...4).map { UsageParsing.backoff(strikes: $0) }, [600, 1200, 2400, 3600, 3600])
     }

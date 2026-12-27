@@ -225,7 +225,7 @@ final class SystemControls {
             if jump && !keysHandledByTap && !panelOpen { onExternalChange?(.brightness) }
         }
         // Keyboard backlight fades on idle, so its polling never raises a HUD: only the keys (via the tap) do.
-        if hasKeyboard, panelOpen, let k = readKeyboard() { keyboard = k }
+        if hasKeyboard, panelOpen, let k = readKeyboard(), k != keyboard { keyboard = k } // unchanged: no redraw
     }
 
     func refreshAll() {

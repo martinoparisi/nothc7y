@@ -94,6 +94,8 @@ targets:
       - path: Sources/Services/ExtrasParsing.swift
       - path: Sources/Usage/UsageParsing.swift
       - path: Sources/Prefs.swift
+      - path: Sources/Notch/FillGrid.swift
+      - path: Sources/Services/SwipeTracker.swift
       - path: Sources/Services/ChargeTracker.swift
       - path: Sources/Services/Notice.swift
       - path: Sources/Services/BudsBattery.swift
