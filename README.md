@@ -23,7 +23,7 @@ App personale, non sandbox e basata su API private di macOS: non è pensata per 
 - **Claude Code**: «ha finito», «chiede l'ok», «ti aspetta», e uno spinner mentre lavora (vedi [Avvisi da script e Claude Code](#avvisi-da-script-e-claude-code)).
 - **Download finiti e screenshot** nuovi, che possono finire nella mensola.
 - **Dispositivi Bluetooth** (mouse, tastiera, trackpad) con la batteria bassa.
-- **Mac sempre sveglio**: tazzina nella notch quando è attivo.
+- **Mac sempre sveglio**: tazzina nella notch quando è attivo. Tiene acceso anche lo schermo, così non partono salvaschermo e blocco per inattività; chiudere il coperchio o bloccare a mano funziona come sempre.
 - **Calendario**: avviso 5 minuti prima del prossimo evento.
 - **CPU o temperatura alte**.
 - **Più cose insieme**: se c'è più di un'attività la notch si divide, come la Dynamic Island: la prima resta nella notch, la seconda esce in una bolla a destra, la terza a sinistra. Quante mostrarne (da 1 a 3) si sceglie in Impostazioni › Attività.

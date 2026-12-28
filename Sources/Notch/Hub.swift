@@ -265,12 +265,12 @@ final class Hub {
         }
     }
 
-    /// Dev hook for screenshots without a pointer (`-NCDebugState …`).
-    /// The display may still sleep; closing the lid still sleeps the Mac (unless on power with an external display).
+    /// Holds the display, not just the system: once the display idles off or the screen saver starts, macOS locks the session.
+    /// Closing the lid still sleeps the Mac (unless on power with an external display).
     func setKeepAwake(_ on: Bool) {
         guard on != keepAwake else { return }
         if on {
-            guard IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            guard IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                               "nothc7y: Mac sempre sveglio" as CFString, &awakeAssertion) == kIOReturnSuccess else { return }
         } else {
             IOPMAssertionRelease(awakeAssertion)
@@ -339,6 +339,7 @@ final class Hub {
         NSSound(named: NSSound.Name(name))?.play()
     }
 
+    /// Dev hook for screenshots without a pointer (`-NCDebugState …`).
     func debug(_ state: String) {
         switch state {
         case "awake": setKeepAwake(true); setExpanded(true)
