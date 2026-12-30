@@ -48,6 +48,7 @@ Si apre passando col mouse, con un clic o con la scorciatoia (default ⌃⌥⌘N
 - Comandi Rapidi, Spotlight e Siri: azioni «Limiti AI» e «Apri o chiudi il pannello della notch».
 - Impostazioni native in 6 tab (Generale, Notch, Pannello, Attività, Limiti AI, Info): quasi ogni funzione si può spegnere.
 - Notch virtuale sugli schermi senza notch.
+- Una sola copia alla volta: avviandone un'altra (es. la build di Xcode con quella in `/Applications` già aperta) la precedente si chiude. Altre app per la notch, come boringNotch, vanno chiuse a mano: si disegnerebbero sopra.
 
 ## Fonti dei dati
 

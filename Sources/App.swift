@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotKey = HotKey()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        quitOlderCopies()
         UserDefaults.standard.register(defaults: Pref.defaults)
         NSApp.setActivationPolicy(.accessory)
         let hub = Hub.shared
@@ -80,6 +81,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func togglePanel() { notch?.toggleFromKeyboard() }
+
+    /// macOS runs two copies side by side when they sit at different paths (/Applications and the Xcode build),
+    /// and each draws its own notch. Only older ones are asked to quit, so two simultaneous launches can't quit each other.
+    private func quitOlderCopies() {
+        let me = NSRunningApplication.current
+        guard let id = me.bundleIdentifier, let mine = me.launchDate else { return }
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: id)
+        where app != me && (app.launchDate ?? .distantPast) < mine {
+            app.terminate()
+        }
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         urls.forEach(Hub.shared.handle(url:))
