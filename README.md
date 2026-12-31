@@ -128,3 +128,7 @@ Argomenti di lancio per vedere uno stato senza usare il mouse: `open nothc7y.app
 `-NCDebugState openbench -NCDebugLog <file>` apre e chiude il pannello cinque volte e scrive quanti fotogrammi si perdono.
 
 Autotest con log: `-NCDebugState hovertest|keytest|hotkeytest -NCDebugLog <file>`. `hovertest` e `keytest` muovono il puntatore e premono tasti veri: non lanciarli mentre usi il Mac.
+
+## Licenza
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): puoi scaricare, usare, modificare e ridistribuire nothc7y solo per scopi non commerciali. Chi la ridistribuisce, anche modificata, deve includere la licenza (o il suo link) e la riga `Required Notice` in fondo a `LICENSE.md`. Non si può vendere. Il codice è pubblico, ma non è una licenza open source.
